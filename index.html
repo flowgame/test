@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>财务合同智能审查工具</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      font-family: "Microsoft YaHei", sans-serif;
+    }
+    body {
+      background: #f5f7fa;
+      padding: 20px;
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+    .header {
+      text-align: center;
+      margin-bottom: 24px;
+    }
+    .header h1 {
+      color: #165DFF;
+      font-size: 26px;
+    }
+    .header p {
+      color: #666;
+      margin-top: 6px;
+    }
+    .card {
+      background: white;
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 20px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.06);
+    }
+    .upload-box {
+      border: 2px dashed #165DFF;
+      border-radius: 8px;
+      padding: 20px;
+      text-align: center;
+      margin-bottom: 12px;
+      cursor: pointer;
+    }
+    #fileInput {
+      display: none;
+    }
+    textarea {
+      width: 100%;
+      height: 220px;
+      border: 1px solid #e5e6eb;
+      border-radius: 8px;
+      padding: 14px;
+      font-size: 15px;
+      resize: vertical;
+      outline-color: #165DFF;
+    }
+    .btn-group {
+      display: flex;
+      gap: 12px;
+      margin-top: 12px;
+      flex-wrap: wrap;
+    }
+    button {
+      padding: 12px 24px;
+      border: none;
+      border-radius: 8px;
+      background: #165DFF;
+      color: white;
+      font-size: 15px;
+      cursor: pointer;
+      transition: 0.2s;
+    }
+    button:hover {
+      background: #0E42D2;
+    }
+    button.export {
+      background: #36CFC9;
+    }
+    button.export:hover {
+      background: #23A6A1;
+    }
+    button.clear {
+      background: #86909C;
+    }
+    button.clear:hover {
+      background: #6B778C;
+    }
+    .result-box {
+      white-space: pre-wrap;
+      line-height: 1.7;
+      color: #333;
+      max-height: 700px;
+      overflow-y: auto;
+    }
+    .loading {
+      color: #165DFF;
+      font-weight: bold;
+    }
+    .tip {
+      font-size: 13px;
+      color: #999;
+      margin-top: 6px;
+    }
+    .fileName {
+      color: #165DFF;
+      margin-top: 6px;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+
+<div class="header">
+  <h1>财务合同智能审查工具</h1>
+  <p>基于通义大模型 | 自动识别财务条款、税务风险、违约责任</p>
+</div>
+
+<div class="card">
+  <div class="upload-box" onclick="document.getElementById('fileInput').click()">
+    <p>📂 点击上传 PDF / Word 合同</p>
+    <input type="file" id="fileInput" accept=".pdf,.doc,.docx,.txt">
+    <div id="fileName" class="fileName"></div>
+  </div>
+
+  <textarea id="contractText" placeholder="合同文本会自动显示在这里，也可手动粘贴"></textarea>
+
+  <div class="btn-group">
+    <button onclick="startCheck()">开始智能审查</button>
+    <button class="export" onclick="exportResult()">导出审查报告</button>
+    <button class="clear" onclick="clearAll()">清空内容</button>
+  </div>
+
+  <div class="tip">支持：采购合同、销售合同、服务合同、租赁合同、借款合同</div>
+</div>
+
+<div class="card">
+  <div id="result" class="result-box">审查结果将在这里展示...</div>
+</div>
+
+<script src="https://unpkg.com/pdfjs-dist@3.4.120/build/pdf.min.js"></script>
+<script src="https://unpkg.com/mammoth@1.5.1/browser/mammoth.browser.min.js"></script>
+
+<script>
+  const API_KEY = "sk-591ea3f581d444b099b3565445cb0da4";
+  const MODEL_URL = "https://dashscope.aliyuncs.com/api/v1/services/aigc/text-generation/generation";
+
+  const PROMPT = `
+你是专业财务合同审查AI，依据中国法律、税法、财务制度进行严格审查。
+输出结构化审查报告：
+
+【一、合同基础信息】
+【二、财务核心条款】
+【三、风险点识别（高/中/低）】
+【四、修改建议】
+【五、审查结论】
+
+合同文本：
+`;
+
+  // 文件上传解析
+  document.getElementById('fileInput').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    document.getElementById('fileName').innerText = `已上传：${file.name}`;
+    let text = "";
+
+    try {
+      if (file.name.endsWith('.pdf')) {
+        const pdf = await pdfjsLib.getDocument(URL.createObjectURL(file)).promise;
+        for (let i = 1; i <= pdf.numPages; i++) {
+          const page = await pdf.getPage(i);
+          const content = await page.getTextContent();
+          text += content.items.map(it => it.str).join(' ') + '\n';
+        }
+      } else if (file.name.endsWith('.docx') || file.name.endsWith('.doc')) {
+        const arrayBuffer = await file.arrayBuffer();
+        const result = await mammoth.extractRawText({ arrayBuffer });
+        text = result.value;
+      } else {
+        text = await file.text();
+      }
+      document.getElementById('contractText').value = text;
+    } catch (err) {
+      alert('文件解析失败：' + err.message);
+    }
+  });
+
+  // 开始审查
+  async function startCheck() {
+    const text = document.getElementById('contractText').value.trim();
+    if (!text) { alert('请输入合同内容'); return; }
+    if (API_KEY.includes('此处填写')) { alert('请配置你的通义API_KEY'); return; }
+
+    const res = document.getElementById('result');
+    res.className = 'result-box loading';
+    res.innerText = '正在审查合同，请稍候...';
+
+    try {
+      const resp = await fetch(MODEL_URL, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${API_KEY}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          model: 'qwen-plus',
+          input: { messages: [{ role: 'user', content: PROMPT + text }] },
+          parameters: { temperature: 0.1 }
+        })
+      });
+
+      const data = await resp.json();
+      let out = data.output?.text || '审查失败';
+      out = out.replace(/高风险/g, '⚠️ 高风险').replace(/中风险/g, '🔔 中风险').replace(/低风险/g, '✅ 低风险');
+      res.className = 'result-box';
+      res.innerText = out;
+    } catch (e) {
+      res.innerText = '错误：' + e.message;
+    }
+  }
+
+  // 导出报告
+  function exportResult() {
+    const content = document.getElementById('result').innerText;
+    if (!content || content.includes('展示')) { alert('暂无结果'); return; }
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.download = '合同审查报告_' + Date.now() + '.txt';
+    a.href = URL.createObjectURL(blob);
+    a.click();
+  }
+
+  // 清空
+  function clearAll() {
+    document.getElementById('contractText').value = '';
+    document.getElementById('result').innerText = '审查结果将在这里展示...';
+    document.getElementById('fileName').innerText = '';
+  }
+</script>
+
+</body>
+</html>
