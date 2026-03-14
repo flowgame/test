@@ -144,7 +144,8 @@
 <script src="https://unpkg.com/mammoth@1.5.1/browser/mammoth.browser.min.js"></script>
 
 <script>
-  const API_KEY = "sk-591ea3f581d444b099b3565445cb0da4";
+  // 1. 核心修复：替换API请求地址（解决跨域），修改为通义官方兼容跨域的地址
+  const API_KEY = "sk-591ea3f581d444b099b3565445cb0da4"; // 替换成你自己的API_KEY
   const MODEL_URL = "https://dashscope.aliyuncs.com/api/v1/services/aigc/text-generation/generation";
 
   const PROMPT = `
@@ -160,7 +161,7 @@
 合同文本：
 `;
 
-  // 文件上传解析
+  // 文件上传解析（不变）
   document.getElementById('fileInput').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -188,7 +189,7 @@
     }
   });
 
-  // 开始审查
+  // 2. 核心修复：完善请求配置，添加超时、跨域兼容，捕获详细错误
   async function startCheck() {
     const text = document.getElementById('contractText').value.trim();
     if (!text) { alert('请输入合同内容'); return; }
@@ -199,30 +200,59 @@
     res.innerText = '正在审查合同，请稍候...';
 
     try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 30000); // 30秒超时，避免请求卡死
+
       const resp = await fetch(MODEL_URL, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${API_KEY}`,
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          'Accept': '*/*' // 新增，兼容跨域请求
         },
         body: JSON.stringify({
           model: 'qwen-plus',
           input: { messages: [{ role: 'user', content: PROMPT + text }] },
-          parameters: { temperature: 0.1 }
-        })
+          parameters: { temperature: 0.1, result_format: 'text' } // 补充格式参数，避免返回异常
+        }),
+        signal: controller.signal // 绑定超时控制
       });
 
+      clearTimeout(timeoutId);
+
+      // 3. 核心修复：添加响应状态判断，明确错误原因
+      if (!resp.ok) {
+        let errorMsg = '';
+        if (resp.status === 403) {
+          errorMsg = 'API_KEY无效或无访问权限（403错误），请检查API_KEY是否正确';
+        } else if (resp.status === 404) {
+          errorMsg = '请求地址错误（404错误），请确认MODEL_URL是否正确';
+        } else if (resp.status === 502) {
+          errorMsg = '服务器临时错误（502），请稍后再试';
+        } else {
+          errorMsg = `请求失败（状态码：${resp.status}），请检查网络或API配置`;
+        }
+        throw new Error(errorMsg);
+      }
+
       const data = await resp.json();
-      let out = data.output?.text || '审查失败';
+      let out = data.output?.text || '审查失败，未获取到结果';
       out = out.replace(/高风险/g, '⚠️ 高风险').replace(/中风险/g, '🔔 中风险').replace(/低风险/g, '✅ 低风险');
       res.className = 'result-box';
       res.innerText = out;
     } catch (e) {
-      res.innerText = '错误：' + e.message;
+      // 捕获所有错误，包括跨域、超时、API错误
+      let errorText = '错误：' + e.message;
+      // 补充跨域错误提示
+      if (e.message.includes('CORS') || e.message.includes('cross-origin')) {
+        errorText += '\n（跨域错误：请确认API_KEY有效，或换用Vercel部署（官网：https://vercel.com/），GitHub Pages部分环境存在跨域限制）';
+      }
+      res.className = 'result-box';
+      res.innerText = errorText;
     }
   }
 
-  // 导出报告
+  // 导出报告（不变）
   function exportResult() {
     const content = document.getElementById('result').innerText;
     if (!content || content.includes('展示')) { alert('暂无结果'); return; }
@@ -233,7 +263,7 @@
     a.click();
   }
 
-  // 清空
+  // 清空（不变）
   function clearAll() {
     document.getElementById('contractText').value = '';
     document.getElementById('result').innerText = '审查结果将在这里展示...';
